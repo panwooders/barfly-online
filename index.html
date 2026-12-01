@@ -732,19 +732,20 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }
     return a;
   };
-  // Ordine del ripasso: prima le schede mai ripassate (dalle più recenti),
-  // poi quelle ripassate da più tempo. "Da ripassare" e risposte sbagliate
-  // non aggiornano lastReviewed, quindi tornano presto. A parità di data
-  // (schede segnate nella stessa sessione) l'ordine è casuale.
+  // Ordine del ripasso: in testa al massimo 5 novità della settimana mai
+  // ripassate (dalla più recente); poi tutto il resto per "da quanto non la
+  // vedi" (ultimo ripasso, oppure data di inserimento se mai ripassata),
+  // dalla più trascurata. "Da ripassare" e risposte sbagliate non aggiornano
+  // lastReviewed, quindi tornano presto. A parità di data, ordine casuale.
+  const REVIEW_FRESH_MAX = 5;
   const reviewOrder = list => {
     const rnd = new Map(list.map(e => [e.id, Math.random()]));
     const t = iso => iso ? new Date(iso).getTime() : 0;
-    return [...list].sort((a, b) => {
-      if (!a.lastReviewed && !b.lastReviewed) return t(b.dateAdded) - t(a.dateAdded) || rnd.get(a.id) - rnd.get(b.id);
-      if (!a.lastReviewed) return -1;
-      if (!b.lastReviewed) return 1;
-      return t(a.lastReviewed) - t(b.lastReviewed) || rnd.get(a.id) - rnd.get(b.id);
-    });
+    const fresh = list.filter(e => !e.lastReviewed && within7Days(e.dateAdded)).sort((a, b) => t(b.dateAdded) - t(a.dateAdded)).slice(0, REVIEW_FRESH_MAX);
+    const freshIds = new Set(fresh.map(e => e.id));
+    const lastSeen = e => t(e.lastReviewed) || t(e.dateAdded);
+    const rest = list.filter(e => !freshIds.has(e.id)).sort((a, b) => lastSeen(a) - lastSeen(b) || rnd.get(a.id) - rnd.get(b.id));
+    return [...fresh, ...rest];
   };
   // Raccoglie le schede segnate come sapute durante una sessione e le salva
   // a fine giro, quando esci o quando cambi sezione: così i progressi
