@@ -84,11 +84,14 @@ export default {
       .filter((b) => b.type === "text")
       .map((b) => b.text)
       .join("");
+    // Tollera testo o backtick attorno al JSON: prende dal primo "{" all'ultimo "}".
     const clean = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
+    const a = clean.indexOf("{");
+    const b = clean.lastIndexOf("}");
 
     let parsed;
     try {
-      parsed = JSON.parse(clean);
+      parsed = JSON.parse(a >= 0 && b > a ? clean.slice(a, b + 1) : clean);
     } catch (e) {
       return json({ error: "Risposta dell'IA non interpretabile come JSON." }, 502);
     }

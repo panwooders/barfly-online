@@ -623,7 +623,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   // Numero di release, mostrato in alto a destra sotto le statistiche.
   // Va aumentato a ogni pubblicazione (v1.00, v1.01, ... v1.99, due cifre decimali):
   // serve a capire quale versione si sta provando. Aggiornare anche la data.
-  const APP_VERSION = "v1.02 · 1 dic";
+  const APP_VERSION = "v1.03 · 1 dic";
   const TYPES = {
     word: {
       label: "parola",
@@ -775,6 +775,13 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   const dedupe = arr => [...new Set(arr)];
   const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const topicOf = (entry, topics) => entry.tags && entry.tags.length ? topics.find(t => t.id === entry.tags[0]) || null : null;
+  // Se manca il significato breve generato dall'IA, ne ricava uno dalla spiegazione:
+  // la parte prima di ";" o "(" (es. "Sbrigarsi, affrettarsi; si usa..." -> "Sbrigarsi, affrettarsi").
+  const shortFromMeaning = m => {
+    const full = (m || "").trim();
+    const head = full.split(/[;(]/)[0].trim().replace(/[.,:]+$/, "");
+    return head.length >= 3 ? head : full;
+  };
   function makeQuestion(entry, all) {
     // Fuori dai distrattori anche le forme collegate (stesso input italiano): come
     // sinonimi renderebbero corretta piu di una risposta.
@@ -785,7 +792,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     if (gapEx) kinds.push("gap");
     const kind = kinds[Math.floor(Math.random() * kinds.length)];
     const verb = isVerbEntry(entry);
-    const shortMeaning = entry.meaning_short || entry.meaning_it;
+    const shortMeaning = entry.meaning_short || shortFromMeaning(entry.meaning_it);
     const termDistract = () => {
       const ai = (entry.distractors_en || []).filter(t => t && t.toLowerCase() !== entry.term.toLowerCase());
       const pool = others.map(o => o.term).filter(t => t.toLowerCase() !== entry.term.toLowerCase());
@@ -793,7 +800,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     };
     const meaningDistract = () => {
       const ai = (entry.distractors_it || []).filter(m => m && m !== shortMeaning);
-      const pool = others.map(o => o.meaning_short || o.meaning_it).filter(m => m && m !== shortMeaning);
+      const pool = others.map(o => o.meaning_short || shortFromMeaning(o.meaning_it)).filter(m => m && m !== shortMeaning);
       return dedupe([...ai, ...shuffle(pool)]).slice(0, 3);
     };
     if (kind === "t2m") {
@@ -1534,10 +1541,14 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ items })
             });
-            if (!res.ok) return;
+            if (!res.ok) {
+              console.warn("[distrattori] blocco non riuscito:", res.status, await res.text().catch(() => ""));
+              continue;
+            }
             results = ((await res.json()) || {}).results || [];
           } catch (e) {
-            return;
+            console.warn("[distrattori] blocco non riuscito:", e);
+            continue;
           }
           if (!results.length) continue;
           const byId = new Map(results.map(r => [r.id, r]));
