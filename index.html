@@ -1501,6 +1501,46 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         cancelled = true;
       };
     }, []);
+    // Distrattori del quiz per le schede che non li hanno (nate prima che la
+    // generazione li includesse). Gira in background dopo il caricamento, a
+    // blocchi di 20, e salva man mano: le schede nuove li hanno gia.
+    // Se una chiamata fallisce si ferma senza disturbare; riprova al prossimo avvio.
+    const entriesRef = useRef(entries);
+    entriesRef.current = entries;
+    const distractorsRun = useRef(false);
+    useEffect(() => {
+      if (!loaded || distractorsRun.current) return;
+      distractorsRun.current = true;
+      const needs = e => (e.distractors_en || []).length < 3 || (e.distractors_it || []).length < 3;
+      const todo = entriesRef.current.filter(e => needs(e) && e.term && e.meaning_it);
+      if (!todo.length) return;
+      (async () => {
+        for (let k = 0; k < todo.length; k += 20) {
+          const items = todo.slice(k, k + 20).map(e => ({ id: e.id, term: e.term, type: e.type, meaning_it: e.meaning_it }));
+          let results;
+          try {
+            const res = await fetch("/api/distractors", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ items })
+            });
+            if (!res.ok) return;
+            results = ((await res.json()) || {}).results || [];
+          } catch (e) {
+            return;
+          }
+          if (!results.length) continue;
+          const byId = new Map(results.map(r => [r.id, r]));
+          const next = entriesRef.current.map(e => {
+            const r = byId.get(e.id);
+            return r && needs(e) ? { ...e, distractors_it: r.distractors_it, distractors_en: r.distractors_en } : e;
+          });
+          entriesRef.current = next;
+          setEntries(next);
+          persist(next);
+        }
+      })();
+    }, [loaded]);
     function saveVocab(key, value) {
       fetch("/api/vocab", {
         method: "PUT",
