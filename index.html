@@ -621,8 +621,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     useRef
   } = React;
   // Numero di release, mostrato in alto a destra sotto le statistiche.
-  // Va aumentato a ogni pubblicazione: serve a capire quale versione si sta provando.
-  const APP_VERSION = "v1.1 · 1 dic";
+  // Va aumentato a ogni pubblicazione (v1.00, v1.01, ... v1.99, due cifre decimali):
+  // serve a capire quale versione si sta provando. Aggiornare anche la data.
+  const APP_VERSION = "v1.02 · 1 dic";
   const TYPES = {
     word: {
       label: "parola",
@@ -742,6 +743,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   // dalla più trascurata. "Da ripassare" e risposte sbagliate non aggiornano
   // lastReviewed, quindi tornano presto. A parità di data, ordine casuale.
   const REVIEW_FRESH_MAX = 5;
+  const QUIZ_LEN = 15;
   const reviewOrder = list => {
     const rnd = new Map(list.map(e => [e.id, Math.random()]));
     const t = iso => iso ? new Date(iso).getTime() : 0;
@@ -3313,7 +3315,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         opacity: 0.5,
         cursor: "default"
       }
-    }, /*#__PURE__*/React.createElement("b", null, "Quiz"), /*#__PURE__*/React.createElement("span", null, canQuiz ? "Risposta multipla, con punteggio" : "Servono almeno 2 termini")))));
+    }, /*#__PURE__*/React.createElement("b", null, "Quiz"), /*#__PURE__*/React.createElement("span", null, canQuiz ? (pool.length > QUIZ_LEN ? QUIZ_LEN + " domande a risposta multipla" : "Risposta multipla, con punteggio") : "Servono almeno 2 termini")))));
   }
   function Flashcards({
     pool: initialPool,
@@ -3403,7 +3405,10 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     markReviewed,
     onExit
   }) {
-    const [questions, setQuestions] = useState(() => pool.map(e => makeQuestion(e, all)));
+    // Un giro di quiz = le 15 schede piu "da ripassare" secondo l'ordine del ripasso,
+    // in ordine casuale. "Riprova" e "Solo errori" restano su queste stesse schede.
+    const [deck] = useState(() => shuffle(pool.slice(0, QUIZ_LEN)));
+    const [questions, setQuestions] = useState(() => deck.map(e => makeQuestion(e, all)));
     const [i, setI] = useState(0);
     const [chosen, setChosen] = useState(null);
     const [correctIds, setCorrectIds] = useState([]);
@@ -3425,7 +3430,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }
     function retry(onlyWrong) {
       const wrongSet = new Set(wrongIds);
-      const base = onlyWrong ? pool.filter(e => wrongSet.has(e.id)) : pool;
+      const base = onlyWrong ? deck.filter(e => wrongSet.has(e.id)) : deck;
       setQuestions(shuffle(base).map(e => makeQuestion(e, all)));
       setI(0);
       setChosen(null);
