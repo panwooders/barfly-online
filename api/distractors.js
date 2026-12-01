@@ -1,14 +1,15 @@
 // Distrattori per il quiz, generati in blocco per le schede che non li hanno
 // (quelle nate prima che la generazione della scheda li includesse).
 // Riceve { items: [{ id, term, type, meaning_it }] } (max 20), restituisce
-// { results: [{ id, distractors_it: [3], distractors_en: [3] }] }.
+// { results: [{ id, meaning_short, distractors_it: [3], distractors_en: [3] }] }.
 // Le schede nuove li ricevono gia in /api/generate: questa serve una volta sola.
-const SYSTEM_PROMPT = `Sei un tutor d'inglese per uno studente italiano e prepari distrattori per un quiz a risposta multipla. Per ogni termine ricevuto restituisci 3 distrattori in italiano e 3 in inglese.
+const SYSTEM_PROMPT = `Sei un tutor d'inglese per uno studente italiano e prepari distrattori per un quiz a risposta multipla. Per ogni termine ricevuto restituisci il significato breve, 3 distrattori in italiano e 3 in inglese.
 
-- "distractors_it": 3 significati in italiano PLAUSIBILI MA SBAGLIATI per il termine, vicini per tema o registro cosi da essere insidiosi, ma chiaramente NON corretti e mai sinonimi del significato giusto. Stessa forma e lunghezza simile del significato giusto.
+- "meaning_short": il significato corretto del termine in italiano, condensato in 2-6 parole (es. "sbrigarsi, affrettarsi"), senza spiegazioni d'uso. E la risposta giusta del quiz.
+- "distractors_it": 3 significati in italiano PLAUSIBILI MA SBAGLIATI per il termine, vicini per tema o registro cosi da essere insidiosi, ma chiaramente NON corretti e mai sinonimi del significato giusto. Stessa forma, stessa struttura e STESSA LUNGHEZZA di "meaning_short" (2-6 parole): nessuna opzione deve distinguersi per lunghezza o dettaglio.
 - "distractors_en": 3 termini/espressioni inglesi PLAUSIBILI MA SBAGLIATI, dello stesso tipo e di lunghezza simile al termine giusto (una parola contro parole singole, un'espressione contro espressioni), simili per forma, suono o significato, tipiche confusioni. Mai sinonimi corretti: dato il significato italiano, solo il termine giusto deve essere la risposta. Non mettere "to" davanti ai verbi.
 
-Restituisci SOLO JSON, senza testo prima o dopo, senza backtick: {"results":[{"id":string (lo stesso ricevuto),"distractors_it":[string,string,string],"distractors_en":[string,string,string]}]}, un elemento per ogni termine ricevuto.`;
+Restituisci SOLO JSON, senza testo prima o dopo, senza backtick: {"results":[{"id":string (lo stesso ricevuto),"meaning_short":string,"distractors_it":[string,string,string],"distractors_en":[string,string,string]}]}, un elemento per ogni termine ricevuto.`;
 
 const DEFAULT_MODEL = "claude-haiku-4-5";
 const MAX_ITEMS = 20;
@@ -100,8 +101,11 @@ export default {
         if (!item) return null;
         const t = item.term.toLowerCase().replace(/^to\s+/, "");
         const en = triple(r.distractors_en).filter((d) => d.toLowerCase().replace(/^to\s+/, "") !== t);
-        const it = triple(r.distractors_it).filter((d) => d !== item.meaning_it);
-        return en.length === 3 && it.length === 3 ? { id: item.id, distractors_it: it, distractors_en: en } : null;
+        const short = str(r.meaning_short);
+        const it = triple(r.distractors_it).filter((d) => d !== item.meaning_it && d !== short);
+        return short && short.length <= 80 && en.length === 3 && it.length === 3
+          ? { id: item.id, meaning_short: short, distractors_it: it, distractors_en: en }
+          : null;
       })
       .filter(Boolean);
 

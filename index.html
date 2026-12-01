@@ -622,7 +622,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   } = React;
   // Numero di release, mostrato in alto a destra sotto le statistiche.
   // Va aumentato a ogni pubblicazione: serve a capire quale versione si sta provando.
-  const APP_VERSION = "v1.0 · 1 dic";
+  const APP_VERSION = "v1.1 · 1 dic";
   const TYPES = {
     word: {
       label: "parola",
@@ -783,14 +783,15 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     if (gapEx) kinds.push("gap");
     const kind = kinds[Math.floor(Math.random() * kinds.length)];
     const verb = isVerbEntry(entry);
+    const shortMeaning = entry.meaning_short || entry.meaning_it;
     const termDistract = () => {
       const ai = (entry.distractors_en || []).filter(t => t && t.toLowerCase() !== entry.term.toLowerCase());
       const pool = others.map(o => o.term).filter(t => t.toLowerCase() !== entry.term.toLowerCase());
       return dedupe([...ai, ...shuffle(pool)]).slice(0, 3);
     };
     const meaningDistract = () => {
-      const ai = (entry.distractors_it || []).filter(m => m && m !== entry.meaning_it);
-      const pool = others.map(o => o.meaning_it).filter(m => m && m !== entry.meaning_it);
+      const ai = (entry.distractors_it || []).filter(m => m && m !== shortMeaning);
+      const pool = others.map(o => o.meaning_short || o.meaning_it).filter(m => m && m !== shortMeaning);
       return dedupe([...ai, ...shuffle(pool)]).slice(0, 3);
     };
     if (kind === "t2m") {
@@ -801,8 +802,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         big: true,
         verb,
         prompt: entry.term,
-        answer: entry.meaning_it,
-        options: shuffle([entry.meaning_it, ...meaningDistract()])
+        answer: shortMeaning,
+        options: shuffle([shortMeaning, ...meaningDistract()])
       };
     }
     if (kind === "m2t") {
@@ -839,6 +840,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       // Il campo resta solo di passaggio, per non cancellare il dato dalle schede vecchie.
       pronunciation: p.pronunciation || "",
       meaning_it: p.meaning_it || "",
+      // Versione breve del significato (2-6 parole), usata come risposta nel quiz:
+      // stessa lunghezza dei distrattori, cosi la risposta giusta non si riconosce a occhio.
+      meaning_short: typeof p.meaning_short === "string" ? p.meaning_short.trim() : "",
       examples: Array.isArray(p.examples) ? p.examples.slice(0, 2) : [],
       register: p.register || "",
       tip: p.tip || "",
@@ -1505,8 +1509,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         cancelled = true;
       };
     }, []);
-    // Distrattori del quiz per le schede che non li hanno (nate prima che la
-    // generazione li includesse). Gira in background dopo il caricamento, a
+    // Significato breve + distrattori del quiz per le schede che non li hanno (nate
+    // prima che la generazione li includesse). Gira in background dopo il caricamento, a
     // blocchi di 20, e salva man mano: le schede nuove li hanno gia.
     // Se una chiamata fallisce si ferma senza disturbare; riprova al prossimo avvio.
     const entriesRef = useRef(entries);
@@ -1515,7 +1519,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     useEffect(() => {
       if (!loaded || distractorsRun.current) return;
       distractorsRun.current = true;
-      const needs = e => (e.distractors_en || []).length < 3 || (e.distractors_it || []).length < 3;
+      const needs = e => !e.meaning_short || (e.distractors_en || []).length < 3 || (e.distractors_it || []).length < 3;
       const todo = entriesRef.current.filter(e => needs(e) && e.term && e.meaning_it);
       if (!todo.length) return;
       (async () => {
@@ -1537,7 +1541,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
           const byId = new Map(results.map(r => [r.id, r]));
           const next = entriesRef.current.map(e => {
             const r = byId.get(e.id);
-            return r && needs(e) ? { ...e, distractors_it: r.distractors_it, distractors_en: r.distractors_en } : e;
+            return r && needs(e) ? {
+              ...e,
+              meaning_short: r.meaning_short,
+              distractors_it: r.distractors_it,
+              distractors_en: (e.distractors_en || []).length >= 3 ? e.distractors_en : r.distractors_en
+            } : e;
           });
           entriesRef.current = next;
           setEntries(next);
