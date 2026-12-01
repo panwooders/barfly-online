@@ -45,6 +45,7 @@ html, body { margin:0; padding:0; }
 .vb-util button:hover { color:var(--teal); }
 .vb-util .dot { color:#C9CBC2; }
 .vb-util .warn { color:#B04A6A; margin-left:auto; text-decoration:none; }
+.vb-util .vb-ver { margin-left:auto; color:#B5B7AE; font-size:11px; letter-spacing:.02em; font-variant-numeric:tabular-nums; }
 
 .vb-add { display:flex; gap:10px; margin-bottom:18px; }
 .vb-input {
@@ -619,6 +620,9 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     useMemo,
     useRef
   } = React;
+  // Numero di release, mostrato in alto a destra sotto le statistiche.
+  // Va aumentato a ogni pubblicazione: serve a capire quale versione si sta provando.
+  const APP_VERSION = "v1.0 · 1 dic";
   const TYPES = {
     word: {
       label: "parola",
@@ -2069,6 +2073,13 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
               onClick: pickFile
             },
             "Importa"
+          ),
+          /*#__PURE__*/React.createElement(
+            "span",
+            {
+              className: "vb-ver"
+            },
+            APP_VERSION
           )
         ),
         error &&
