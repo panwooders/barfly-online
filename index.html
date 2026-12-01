@@ -732,6 +732,39 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }
     return a;
   };
+  // Ordine del ripasso: prima le schede mai ripassate (dalle più recenti),
+  // poi quelle ripassate da più tempo. "Da ripassare" e risposte sbagliate
+  // non aggiornano lastReviewed, quindi tornano presto. A parità di data
+  // (schede segnate nella stessa sessione) l'ordine è casuale.
+  const reviewOrder = list => {
+    const rnd = new Map(list.map(e => [e.id, Math.random()]));
+    const t = iso => iso ? new Date(iso).getTime() : 0;
+    return [...list].sort((a, b) => {
+      if (!a.lastReviewed && !b.lastReviewed) return t(b.dateAdded) - t(a.dateAdded) || rnd.get(a.id) - rnd.get(b.id);
+      if (!a.lastReviewed) return -1;
+      if (!b.lastReviewed) return 1;
+      return t(a.lastReviewed) - t(b.lastReviewed) || rnd.get(a.id) - rnd.get(b.id);
+    });
+  };
+  // Raccoglie le schede segnate come sapute durante una sessione e le salva
+  // a fine giro, quando esci o quando cambi sezione: così i progressi
+  // contano anche se interrompi il ripasso a metà.
+  const useReviewLog = markReviewed => {
+    const pending = useRef([]);
+    const markRef = useRef(markReviewed);
+    markRef.current = markReviewed;
+    const flush = () => {
+      if (!pending.current.length) return;
+      const ids = pending.current;
+      pending.current = [];
+      markRef.current(ids);
+    };
+    useEffect(() => flush, []);
+    return {
+      add: id => { pending.current.push(id); },
+      flush
+    };
+  };
   const dedupe = arr => [...new Set(arr)];
   const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const topicOf = (entry, topics) => entry.tags && entry.tags.length ? topics.find(t => t.id === entry.tags[0]) || null : null;
@@ -3149,12 +3182,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     weekCount,
     topics
   }) {
-    const [scope, setScope] = useState("week");
+    const [scope, setScope] = useState("all");
     const [mode, setMode] = useState(null);
     const pool = useMemo(() => {
       let base;
       if (scope === "week") base = entries.filter(e => within7Days(e.dateAdded));else if (scope === "all") base = entries;else base = entries.filter(e => e.tags && e.tags.includes(scope));
-      return [...base].sort((a, b) => new Date(b.dateAdded) - new Date(a.dateAdded));
+      return reviewOrder(base);
     }, [entries, scope]);
     const markReviewed = ids => {
       if (!ids.length) return;
@@ -3222,13 +3255,14 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }, /*#__PURE__*/React.createElement("b", null, "Quiz"), /*#__PURE__*/React.createElement("span", null, canQuiz ? "Risposta multipla, con punteggio" : "Servono almeno 2 termini")))));
   }
   function Flashcards({
-    pool,
+    pool: initialPool,
     markReviewed,
     onExit
   }) {
+    const [pool] = useState(initialPool);
     const [i, setI] = useState(0);
     const [shown, setShown] = useState(false);
-    const [known, setKnown] = useState([]);
+    const log = useReviewLog(markReviewed);
     if (i >= pool.length) {
       return /*#__PURE__*/React.createElement("div", {
         className: "vb-rev"
@@ -3247,9 +3281,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const card = pool[i];
     const t = TYPES[card.type] || TYPES.word;
     function mark(isKnown) {
-      const nextKnown = isKnown ? [...known, card.id] : known;
-      setKnown(nextKnown);
-      if (i + 1 >= pool.length) markReviewed(nextKnown);
+      if (isKnown) log.add(card.id);
+      if (i + 1 >= pool.length) log.flush();
       setShown(false);
       setI(x => x + 1);
     }
@@ -3309,19 +3342,23 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     markReviewed,
     onExit
   }) {
-    const [questions, setQuestions] = useState(() => shuffle(pool).map(e => makeQuestion(e, all)));
+    const [questions, setQuestions] = useState(() => pool.map(e => makeQuestion(e, all)));
     const [i, setI] = useState(0);
     const [chosen, setChosen] = useState(null);
     const [correctIds, setCorrectIds] = useState([]);
     const [wrongIds, setWrongIds] = useState([]);
+    const log = useReviewLog(markReviewed);
     function choose(opt) {
       if (chosen !== null) return;
       setChosen(opt);
       const q = questions[i];
-      if (opt === q.answer) setCorrectIds(c => [...c, q.id]);else setWrongIds(w => [...w, q.id]);
+      if (opt === q.answer) {
+        setCorrectIds(c => [...c, q.id]);
+        log.add(q.id);
+      } else setWrongIds(w => [...w, q.id]);
     }
     function next() {
-      if (i + 1 >= questions.length) markReviewed(correctIds);
+      if (i + 1 >= questions.length) log.flush();
       setChosen(null);
       setI(x => x + 1);
     }
