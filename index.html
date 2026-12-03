@@ -265,6 +265,7 @@ html, body { margin:0; padding:0; }
 @media (max-width:560px){
   .vb-title{font-size:27px;} .vb-stats{gap:14px;}
   .vb-add{flex-direction:column;} .vb-btn{padding:13px;}
+  .vb-add-section{padding-top:clamp(32px, 16svh, 160px);}
 }
 
 /* Contesto reale ("Visto dal vivo") */
@@ -623,7 +624,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   // Numero di release, mostrato in alto a destra sotto le statistiche.
   // Va aumentato a ogni pubblicazione (v1.00, v1.01, ... v1.99, due cifre decimali):
   // serve a capire quale versione si sta provando. Aggiornare anche la data.
-  const APP_VERSION = "v1.03 · 1 dic";
+  const APP_VERSION = "v1.04 · 3 dic";
   const TYPES = {
     word: {
       label: "parola",
@@ -1469,7 +1470,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     const [input, setInput] = useState("");
     const [adding, setAdding] = useState(false);
     const [error, setError] = useState(null);
-    const [view, setView] = useState("collezione");
+    const [view, setView] = useState("aggiungi");
     const [query, setQuery] = useState("");
     const [sortBy, setSortBy] = useState("recent");
     const [filter, setFilter] = useState("all");
