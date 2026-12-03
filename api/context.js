@@ -29,7 +29,35 @@ Regole:
 - Preferisci esempi famosi e memorabili, in cui il significato si capisce dal contesto.
 - Se per una categoria non trovi nulla di affidabile, omettila: meglio un solo risultato buono che tre deboli.
 
-Alla fine rispondi SOLO con un oggetto JSON, senza testo prima o dopo e senza backtick: {"items":[{"kind":"video"|"quote","url":string,"title":string (titolo della pagina o del video),"quote":string,"source":string (chi la dice e in quale opera, breve),"why":string (in italiano, max 15 parole: cosa fa capire del termine)}]}`;
+Alla fine consegna i risultati chiamando lo strumento "report" (con "items" vuoto se non hai trovato nulla di affidabile). Non scrivere i risultati nel testo.`;
+
+// I risultati arrivano come input di uno strumento: l'API garantisce un JSON
+// valido, al posto del testo libero che a volte era malformato.
+const REPORT_TOOL = {
+  name: "report",
+  description: "Consegna gli esempi reali trovati. Va chiamato una sola volta, alla fine delle ricerche.",
+  input_schema: {
+    type: "object",
+    properties: {
+      items: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["video", "quote"] },
+            url: { type: "string", description: "URL comparso nei risultati della ricerca" },
+            title: { type: "string", description: "Titolo della pagina o del video" },
+            quote: { type: "string", description: "La frase come appare nella fonte, max 25 parole; vuota se non leggibile" },
+            source: { type: "string", description: "Chi la dice e in quale opera, breve" },
+            why: { type: "string", description: "In italiano, max 15 parole: cosa fa capire del termine" },
+          },
+          required: ["kind", "url"],
+        },
+      },
+    },
+    required: ["items"],
+  },
+};
 
 function json(obj, status) {
   return new Response(JSON.stringify(obj), {
@@ -128,9 +156,9 @@ export default {
       searches: usage.searches,
     });
 
-    // Il server di Anthropic puo mettere in pausa un turno lungo (pause_turn):
-    // si rimanda indietro la risposta parziale e si continua, al massimo due volte.
-    for (let round = 0; round < 3; round++) {
+    const tools = [{ type: "web_search_20250305", name: "web_search", max_uses: MAX_SEARCHES }, REPORT_TOOL];
+
+    async function callApi(msgs, extra) {
       let res, data;
       try {
         res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -140,34 +168,51 @@ export default {
             "x-api-key": apiKey,
             "anthropic-version": "2023-06-01",
           },
-          body: JSON.stringify({
-            model,
-            max_tokens: 1500,
-            system: SYSTEM_PROMPT,
-            tools: [{ type: "web_search_20250305", name: "web_search", max_uses: MAX_SEARCHES }],
-            messages,
-          }),
+          body: JSON.stringify({ model, max_tokens: 2500, system: SYSTEM_PROMPT, tools, messages: msgs, ...extra }),
         });
         data = await res.json();
       } catch (e) {
-        return json({ error: "Chiamata ad Anthropic fallita: " + (e.message || e), cost: costOut() }, 502);
+        return { error: "Chiamata ad Anthropic fallita: " + (e.message || e) };
       }
-      if (!res.ok) {
-        const detail = (data && data.error && data.error.message) || "HTTP " + res.status;
-        return json({ error: detail, cost: costOut() }, 502);
-      }
-
+      if (!res.ok) return { error: (data && data.error && data.error.message) || "HTTP " + res.status };
       const u = data.usage || {};
       usage.input_tokens += (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
       usage.output_tokens += u.output_tokens || 0;
       usage.searches += (u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
       if (price) usage.usd += tokenCost(u, price);
+      return { data, content: Array.isArray(data.content) ? data.content : [] };
+    }
 
-      const content = Array.isArray(data.content) ? data.content : [];
-      blocks.push(...content);
-      if (data.stop_reason !== "pause_turn") break;
-      if (messages.length === 1) messages.push({ role: "assistant", content });
-      else messages[1] = { role: "assistant", content: [...messages[1].content, ...content] };
+    const findReport = () => blocks.find((b) => b.type === "tool_use" && b.name === "report");
+    const continueWith = () => [messages[0], { role: "assistant", content: blocks.slice() }];
+
+    // Il server di Anthropic puo mettere in pausa un turno lungo (pause_turn):
+    // si rimanda indietro la risposta parziale e si continua, al massimo due volte.
+    let lastStop = null;
+    for (let round = 0; round < 3; round++) {
+      const r = await callApi(round === 0 ? messages : continueWith());
+      if (r.error) return json({ error: r.error, cost: costOut() }, 502);
+      blocks.push(...r.content);
+      lastStop = r.data.stop_reason;
+      if (findReport() || lastStop !== "pause_turn") break;
+    }
+
+    let report = findReport();
+    let parsed = report && report.input;
+
+    // Se l'IA ha chiuso senza chiamare "report", si prova a leggere il testo;
+    // se non basta, le si chiede di consegnare i risultati gia trovati, senza nuove ricerche.
+    if (!parsed) parsed = extractJson(blocks.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    if (!parsed || !Array.isArray(parsed.items)) {
+      const r = await callApi(
+        [...continueWith(), { role: "user", content: "Consegna ora i risultati che hai trovato con lo strumento report." }],
+        { tool_choice: { type: "tool", name: "report" } }
+      );
+      if (!r.error) {
+        blocks.push(...r.content);
+        report = findReport();
+        parsed = report && report.input;
+      }
     }
 
     // URL davvero restituiti dalla ricerca (risultati e citazioni).
@@ -183,9 +228,8 @@ export default {
       }
     }
 
-    const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
-    const parsed = extractJson(text);
     if (!parsed || !Array.isArray(parsed.items)) {
+      console.error("context: risposta non interpretabile", term, lastStop, JSON.stringify(blocks).slice(0, 4000));
       return json({ error: "Risposta dell'IA non interpretabile.", queries, cost: costOut() }, 502);
     }
 
