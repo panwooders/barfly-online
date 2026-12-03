@@ -1,3 +1,5 @@
+import { priceFor, tokenCost, recordSpend } from "../lib/spend.js";
+
 // "Trova con l'IA": cerca sul web esempi reali d'uso di un termine (un video
 // YouTube, una o due citazioni) e restituisce anche quanto e costata la chiamata.
 //
@@ -9,13 +11,6 @@
 const DEFAULT_MODEL = "claude-haiku-5-5";
 const MAX_SEARCHES = 3;
 const SEARCH_USD = 0.01; // $10 ogni 1.000 ricerche
-
-// Prezzi in dollari per milione di token. Haiku 5.5 ha due fasce secondo la lunghezza del prompt.
-const PRICES = {
-  "claude-haiku-5-5": { in: 0.1, out: 0.5, longIn: 0.5, longOut: 2.5, longAt: 100000 },
-  "claude-haiku-4-5": { in: 1, out: 5 },
-  "claude-sonnet-4-6": { in: 3, out: 15 },
-};
 
 const TYPE_LABEL = { word: "parola", phrasal_verb: "phrasal verb", idiom: "modo di dire", expression: "espressione" };
 
@@ -64,23 +59,6 @@ function json(obj, status) {
     status,
     headers: { "Content-Type": "application/json" },
   });
-}
-
-function priceFor(model) {
-  const key = Object.keys(PRICES).find((k) => model === k || model.startsWith(k + "-"));
-  return key ? PRICES[key] : null;
-}
-
-// Costo in dollari dei token di UNA richiesta (la fascia di prezzo dipende dalla sua lunghezza).
-function tokenCost(usage, p) {
-  const inTok = usage.input_tokens || 0;
-  const cacheRead = usage.cache_read_input_tokens || 0;
-  const cacheWrite = usage.cache_creation_input_tokens || 0;
-  const out = usage.output_tokens || 0;
-  const long = p.longAt && inTok + cacheRead + cacheWrite > p.longAt;
-  const pin = long ? p.longIn : p.in;
-  const pout = long ? p.longOut : p.out;
-  return (inTok * pin + cacheRead * pin * 0.1 + cacheWrite * pin * 1.25 + out * pout) / 1e6;
 }
 
 // Forma canonica di un URL, per confrontare quelli proposti con quelli trovati.
@@ -186,12 +164,18 @@ export default {
     const findReport = () => blocks.find((b) => b.type === "tool_use" && b.name === "report");
     const continueWith = () => [messages[0], { role: "assistant", content: blocks.slice() }];
 
+    // Ogni risposta dopo la prima chiamata, anche di errore, aggiorna il contatore globale.
+    const reply = async (obj, status) => {
+      const ledger = await recordSpend("context", costOut().usd || 0);
+      return json({ ...obj, cost: costOut(), ledger }, status);
+    };
+
     // Il server di Anthropic puo mettere in pausa un turno lungo (pause_turn):
     // si rimanda indietro la risposta parziale e si continua, al massimo due volte.
     let lastStop = null;
     for (let round = 0; round < 3; round++) {
       const r = await callApi(round === 0 ? messages : continueWith());
-      if (r.error) return json({ error: r.error, cost: costOut() }, 502);
+      if (r.error) return reply({ error: r.error }, 502);
       blocks.push(...r.content);
       lastStop = r.data.stop_reason;
       if (findReport() || lastStop !== "pause_turn") break;
@@ -230,7 +214,7 @@ export default {
 
     if (!parsed || !Array.isArray(parsed.items)) {
       console.error("context: risposta non interpretabile", term, lastStop, JSON.stringify(blocks).slice(0, 4000));
-      return json({ error: "Risposta dell'IA non interpretabile.", queries, cost: costOut() }, 502);
+      return reply({ error: "Risposta dell'IA non interpretabile.", queries }, 502);
     }
 
     let dropped = 0;
@@ -253,6 +237,6 @@ export default {
       if (items.length >= 3) break;
     }
 
-    return json({ items, dropped, queries, cost: costOut() }, 200);
+    return reply({ items, dropped, queries }, 200);
   },
 };

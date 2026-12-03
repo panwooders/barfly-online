@@ -1,3 +1,5 @@
+import { priceFor, tokenCost, recordSpend } from "../lib/spend.js";
+
 // Proxy server-side verso l'API Anthropic: la chiave (ANTHROPIC_API_KEY) vive
 // solo qui, come variabile d'ambiente su Vercel, e non viene mai spedita al
 // browser. Riceve { term }, restituisce la scheda già pronta (stesso schema
@@ -38,6 +40,7 @@ export default {
       return json({ error: "ANTHROPIC_API_KEY non configurata sul server (Vercel > Settings > Environment Variables)." }, 500);
     }
 
+    const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
     let res;
     try {
       res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -48,7 +51,7 @@ export default {
           "anthropic-version": "2023-06-01",
         },
         body: JSON.stringify({
-          model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+          model,
           max_tokens: 1000,
           system: SYSTEM_PROMPT,
           messages: [{ role: "user", content: term }],
@@ -65,6 +68,8 @@ export default {
       return json({ error: "Risposta di Anthropic non leggibile." }, 502);
     }
 
+    // Contatore globale: anche una risposta di errore puo avere consumato token.
+    if (data && data.usage) await recordSpend("generate", tokenCost(data.usage, priceFor(model)));
     if (!res.ok) {
       const detail = (data && data.error && data.error.message) || "HTTP " + res.status;
       return json({ error: detail }, 502);

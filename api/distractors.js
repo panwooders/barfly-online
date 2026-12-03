@@ -1,3 +1,5 @@
+import { priceFor, tokenCost, recordSpend } from "../lib/spend.js";
+
 // Distrattori per il quiz, generati in blocco per le schede che non li hanno
 // (quelle nate prima che la generazione della scheda li includesse).
 // Riceve { items: [{ id, term, type, meaning_it }] } (max 20), restituisce
@@ -49,6 +51,7 @@ export default {
       return json({ error: "ANTHROPIC_API_KEY non configurata sul server (Vercel > Settings > Environment Variables)." }, 500);
     }
 
+    const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
     let res;
     try {
       res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -59,7 +62,7 @@ export default {
           "anthropic-version": "2023-06-01",
         },
         body: JSON.stringify({
-          model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+          model,
           max_tokens: 4000,
           system: SYSTEM_PROMPT,
           messages: [{ role: "user", content: JSON.stringify(items) }],
@@ -75,6 +78,8 @@ export default {
     } catch (e) {
       return json({ error: "Risposta di Anthropic non leggibile." }, 502);
     }
+    // Contatore globale: anche una risposta di errore puo avere consumato token.
+    if (data && data.usage) await recordSpend("distractors", tokenCost(data.usage, priceFor(model)));
     if (!res.ok) {
       const detail = (data && data.error && data.error.message) || "HTTP " + res.status;
       return json({ error: detail }, 502);
